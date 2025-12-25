@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 from scipy import stats
-from mlxtend.frequent_patterns import apriori, association_rules
+from mlxtend.frequent_patterns import apriori, association_rules, fpgrowth
 from sklearn.preprocessing import StandardScaler
 import plotly.express as px
 import networkx as nx
@@ -434,6 +434,137 @@ class AssociationRulesMiner:
         rules_df.to_csv(output_path, index=False)
         print(f"Đã lưu luật vào: {output_path}")
 
+
+# =========================================================
+# 3b. FP-GROWTH MINER 
+# =========================================================
+
+class FPGrowthMiner:
+    """
+    A class for mining association rules using the FP-Growth algorithm.
+    This is faster than Apriori for large datasets.
+    """
+
+    def __init__(self, basket_bool: pd.DataFrame):
+        """
+        Initialize the FPGrowthMiner with basket data.
+        """
+        self.basket_bool = basket_bool
+        self.frequent_itemsets = None
+        self.rules = None
+
+    def mine_frequent_itemsets(
+        self,
+        min_support: float = 0.01,
+        max_len: int = None,
+        use_colnames: bool = True,
+    ) -> pd.DataFrame:
+        """
+        Mine frequent itemsets using the FP-Growth algorithm.
+        """
+        # SỰ KHÁC BIỆT CHÍNH NẰM Ở ĐÂY: Dùng fpgrowth thay vì apriori
+        fi = fpgrowth(
+            self.basket_bool,
+            min_support=min_support,
+            use_colnames=use_colnames,
+            max_len=max_len,
+        )
+
+        fi.sort_values(by="support", ascending=False, inplace=True)
+        self.frequent_itemsets = fi
+        return self.frequent_itemsets
+
+    def generate_rules(
+        self,
+        metric: str = "lift",
+        min_threshold: float = 1.0,
+    ) -> pd.DataFrame:
+        """
+        Generate association rules from frequent itemsets.
+        """
+        if self.frequent_itemsets is None:
+            raise ValueError(
+                "Frequent itemsets not mined. Please run mine_frequent_itemsets() first."
+            )
+
+        # Hàm sinh luật (association_rules) dùng chung cho cả Apriori và FP-Growth
+        rules = association_rules(
+            self.frequent_itemsets,
+            metric=metric,
+            min_threshold=min_threshold,
+        )
+
+        rules = rules.sort_values(["lift", "confidence"], ascending=False)
+        self.rules = rules
+        return self.rules
+
+    @staticmethod
+    def _frozenset_to_str(fs: frozenset) -> str:
+        return ", ".join(sorted(list(fs)))
+
+    def add_readable_rule_str(self) -> pd.DataFrame:
+        """
+        Add human-readable columns for antecedents, consequents, and rule_str.
+        """
+        if self.rules is None:
+            raise ValueError("rules is not available. Call generate_rules() first.")
+
+        rules = self.rules.copy()
+        rules["antecedents_str"] = rules["antecedents"].apply(self._frozenset_to_str)
+        rules["consequents_str"] = rules["consequents"].apply(self._frozenset_to_str)
+        rules["rule_str"] = rules["antecedents_str"] + " → " + rules["consequents_str"]
+
+        self.rules = rules
+        return self.rules
+
+    # --- Dán đoạn này vào bên trong class FPGrowthMiner ---
+
+    def filter_rules(
+        self,
+        min_support: float = None,
+        min_confidence: float = None,
+        min_lift: float = None,
+        max_len_antecedents: int = None,
+        max_len_consequents: int = None,
+    ) -> pd.DataFrame:
+        """
+        Filter rules based on support, confidence, lift and length of antecedents/consequents.
+        """
+        if self.rules is None:
+            raise ValueError("rules is not available. Call generate_rules() first.")
+
+        filtered = self.rules.copy()
+
+        if min_support is not None:
+            filtered = filtered[filtered["support"] >= min_support]
+        if min_confidence is not None:
+            filtered = filtered[filtered["confidence"] >= min_confidence]
+        if min_lift is not None:
+            filtered = filtered[filtered["lift"] >= min_lift]
+        if max_len_antecedents is not None:
+            filtered = filtered[
+                filtered["antecedents"].apply(len) <= max_len_antecedents
+            ]
+        if max_len_consequents is not None:
+            filtered = filtered[
+                filtered["consequents"].apply(len) <= max_len_consequents
+            ]
+
+        filtered = filtered.reset_index(drop=True)
+        return filtered
+
+    def save_rules(self, output_path: str, rules_df: pd.DataFrame = None):
+        """
+        Save rules dataframe to CSV.
+        """
+        if rules_df is None:
+            if self.rules is None:
+                raise ValueError("No rules to save.")
+            rules_df = self.rules
+
+        os.makedirs(os.path.dirname(output_path), exist_ok=True)
+        rules_df.to_csv(output_path, index=False)
+        print(f"Đã lưu luật vào: {output_path}")
 
 # =========================================================
 # 4. DATA VISUALIZER (EDA + RFM + APRIORI)
